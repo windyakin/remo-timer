@@ -103,6 +103,6 @@ SQLite (better-sqlite3) を使用。スキーマは TypeORM マイグレーシ�
 ## Docker
 
 - `docker-compose.yml` でフロント/バック両方を起動
-- バックエンド: Node.js 22 ベース
+- バックエンド: Node.js 26 ベース
 - フロントエンド: Nginx でサーブ
 - GitHub Actions で ghcr.io へ自動プッシュ
