@@ -108,7 +108,9 @@ docker-compose down
 | `NODE_ENV` | 実行環境 | `development` |
 | `DB_LOGGING` | DB クエリログの有効化 | `false` |
 | `TRUST_PROXY` | プロキシ信頼設定（リバースプロキシ経由時に設定） | `false` |
-| `AUTH_ENABLED` | Auth0 OIDC 認証の有効化 | `false` |
+| `MCP_ENABLED` | MCP エンドポイントの有効化 | `false` |
+| `MCP_RESOURCE_URL` | MCP の公開 URL 兼 Auth0 API Identifier | 未設定（MCP と認証の両方が有効な場合に必須） |
+| `AUTH_ENABLED` | Web・REST API・MCP の認証の有効化 | `false` |
 | `BASE_URL` | アプリケーションの外部 URL | `http://localhost:5173` |
 | `AUTH0_ISSUER_URL` | Auth0 発行者 URL（例: `https://xxx.auth0.com`） | - |
 | `AUTH0_CLIENT_ID` | Auth0 クライアント ID | - |
@@ -144,6 +146,86 @@ docker-compose down
 | DELETE | `/api/schedules/:id` | スケジュール削除 |
 | POST   | `/api/schedules/:id/toggle` | 有効/無効切り替え |
 | GET    | `/api/logs` | 実行ログ一覧 |
+
+## MCP 接続
+
+MCP は既定で無効です。利用するにはバックエンドの環境変数に `MCP_ENABLED=true` を設定して再起動してください。未設定時と `false` の場合、MCP と OAuth メタデータのエンドポイントは 404 を返します。
+
+MCP は Streamable HTTP（ステートレス、JSON 応答）に対応しています。認証の有無は Web 画面・REST API と共通の `AUTH_ENABLED` で切り替えます。
+
+**MCP を有効にして `AUTH_ENABLED=false`（既定値）のままにすると、接続できる誰もが家電の操作や予約の変更・削除を行えます。** 信頼できるネットワーク内でのみ使用してください。ローカルでは OAuth の設定を省略し、MCP クライアントから `http://localhost:3000/api/mcp` に接続できます。
+
+`AUTH_ENABLED=true` では Web 画面用の Auth0 設定に加えて、以下の MCP 用 OAuth 設定が必要です。
+
+### Auth0 の設定
+
+1. Auth0 で API を作成し、次の値を設定します。
+   - Identifier は公開 URL と完全一致する値（例 `https://timer.example.com/api/mcp`）
+   - 署名アルゴリズムは RS256
+   - Permission は `read:remo`（参照）と `write:remo`（操作）
+2. API の RBAC を有効にし、利用を許可するユーザーにだけ `read:remo` を付与します。家電操作や予約管理を許可するユーザーには追加で `write:remo` を付与します。全ユーザーが同じ家電と予約を共有します。
+3. テナントの Advanced Settings で [Resource Parameter Compatibility Profile](https://support.auth0.com/center/s/article/mcp-audience-error-with-auth0) を有効にします。
+4. MCP クライアント用のアプリを登録し、クライアント指定のコールバック URL と Authorization Code + PKCE を設定します。事前登録した Client ID を指定できるクライアントを利用してください。Web 画面用の Client Secret は共有しないでください。
+
+### サーバーとクライアントの設定
+
+バックエンドの `.env`（Docker Compose ではルートの `.env`）に以下を設定し、再起動します。Docker Compose では `docker compose up -d --build` で反映します。
+
+```dotenv
+MCP_ENABLED=true
+AUTH_ENABLED=true
+AUTH0_ISSUER_URL=https://your-tenant.auth0.com/
+MCP_RESOURCE_URL=https://timer.example.com/api/mcp
+```
+
+MCP クライアントに `MCP_RESOURCE_URL` と Client ID を登録し、OAuth で接続します。認証先は [MCP の認可仕様](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) に沿って 401 応答の `WWW-Authenticate` から検出できます。`Origin` を送る場合は公開 URL と同じオリジンを指定してください。
+
+外部プロキシを使う場合は `/api/mcp` と公開メタデータ `/.well-known/oauth-protected-resource/api/mcp` を HTTPS で転送してください。
+
+### MCP ツール
+
+OAuth の初回接続では `read:remo` を要求します。操作ツールを使うには、クライアントで `read:remo write:remo` の両方を要求して再認可してください。取得したアクセストークンに `write:remo` が含まれない場合、操作ツールは一覧に表示されず、直接呼び出しても実行されません。
+
+#### 参照
+
+- `list_schedules` — 登録済みスケジュールの一覧（作成日時の降順）
+- `get_schedule` — `id` で指定した予約の詳細
+- `list_execution_logs` — 実行履歴の一覧（実行日時の降順）
+  - `scheduleId` — 予約 ID による絞り込み
+  - `limit` — 取得件数（既定は全体で100件、予約指定時は50件）
+  - `offset` — 先頭から読み飛ばす件数（既定は0件）
+- `list_devices` — Remo 本体の情報と最新のセンサー値
+  - `newest_events` — 温度（`te`）、湿度（`hu`）、照度（`il`）、人感（`mo`）の値と取得日時
+- `list_appliances` — 家電の ID、名前、種類、設定、対応ボタン、赤外線信号の一覧
+  - `state` — テレビの入力や照明の電源・明るさなど、Nature API が返す状態
+  - `refresh: true` — キャッシュを使わずに Nature API から再取得
+
+#### 操作
+
+- `control_appliance` — エアコン、テレビ、照明、登録済み赤外線信号の即時操作
+- `create_schedule` — 有効な単発・繰り返し予約の作成
+- `update_schedule` — `id` で指定した予約の部分更新（省略した項目は維持）
+  - `name: null` — 名前の削除
+  - `action` — 操作内容の全置換
+- `set_schedule_enabled` — `id` と `enabled` による予約の有効化・無効化
+- `toggle_schedule` — `id` で指定した予約の有効・無効の反転
+- `delete_schedule` — `id` で指定した予約の削除
+
+たとえば、照明を点灯する場合は `list_appliances` から対象の `id` と `buttons[].name` を確認し、`control_appliance` に次のような引数を渡します。
+
+```json
+{
+  "applianceId": "lamp-id",
+  "action": { "type": "LIGHT", "button": "on" }
+}
+```
+
+テレビは `TV` とボタン名、赤外線信号は `IR` と `signal_id` を指定します。エアコンは `AC` と `aircon.range.modes` に対応する `operation_mode`、`temperature` などを指定します。停止には `button` に `power-off` を指定します。
+
+予約を作成するときは、上記の家電操作に以下のどちらかを追加します。予約の種類を変更するときも、新しい種類に対応する実行日時か cron 式を指定します。
+
+- 単発予約 — `scheduleType: "once"` と時差付きの未来日時 `executeAt`（例 `2030-01-01T08:00:00+09:00`）
+- 繰り返し予約 — `scheduleType: "recurring"` とサーバーのローカル時刻に基づく5フィールドの `cronExpression`（例 `0 8 * * *`）
 
 ## プロジェクト構造
 
