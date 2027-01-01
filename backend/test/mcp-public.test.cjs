@@ -54,6 +54,11 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
     return JSON.parse(result.content[0].text);
   }
 
+  async function reject(name, args) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, true, JSON.stringify({ name, args }));
+  }
+
   assert.equal((await call('list_appliances'))[0].buttons[0].name, 'on');
   const devices = [{ id: 'remo', newest_events: { te: { val: 23, created_at: '2026-01-01T00:00:00Z' } } }];
   t.mock.method(natureApiService, 'getDevices', async () => devices);
@@ -75,6 +80,15 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
     assert.equal((await client.callTool({ name: 'control_appliance', arguments: args })).isError, true);
   }
   assert.equal(execute.mock.callCount(), 0);
+  for (const args of [
+    { ...lamp, unexpected: true },
+    { ...lamp, action: { ...lamp.action, signal_id: 'signal' } },
+    { applianceId: 'ac', action: { type: 'AC' } },
+    { applianceId: 'ac', action: { type: 'AC', operation_mode: 'unknown' } },
+    { applianceId: 'ac', action: { type: 'AC', operation_mode: 'cool', temperature: 25 } },
+    { applianceId: 'ac', action: { type: 'AC', operation_mode: 'cool', air_volume: 'unknown' } },
+  ]) await reject('control_appliance', args);
+  assert.equal(execute.mock.callCount(), 0);
   const commands = [
     lamp,
     { applianceId: 'tv', action: { type: 'TV', button: 'power' } },
@@ -88,6 +102,18 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
   const oneTime = { ...lamp, scheduleType: 'once', executeAt: new Date(Date.now() + 30 * 86400000).toISOString() };
   const invalid = await client.callTool({ name: 'create_schedule', arguments: { ...oneTime, executeAt: '2020-01-01T00:00:00Z' } });
   assert.equal(invalid.isError, true);
+  const recurring = { ...lamp, scheduleType: 'recurring', cronExpression: '0 8 * * 1-5' };
+  for (const args of [
+    { ...lamp, scheduleType: 'once' },
+    { ...oneTime, executeAt: '2030-02-30T12:00:00Z' },
+    { ...oneTime, executeAt: '2030-01-01T12:00:00' },
+    { ...oneTime, cronExpression: recurring.cronExpression },
+    { ...recurring, executeAt: oneTime.executeAt },
+    { ...recurring, cronExpression: '0 8 31 2 *' },
+    { ...recurring, cronExpression: '0 8 * * 8' },
+    { ...recurring, cronExpression: '0 0 8 * * *' },
+  ]) await reject('create_schedule', args);
+  assert.deepEqual(await call('list_schedules'), []);
   const { id } = await call('create_schedule', oneTime);
   t.after(() => schedulerService.removeSchedule(id));
   assert.equal((await call('list_schedules'))[0].applianceName, '照明');
@@ -97,6 +123,12 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
   assert.equal(renamed.executeAt, oneTime.executeAt);
   assert.equal(renamed.isEnabled, false);
   assert.deepEqual(await call('get_schedule', { id }), renamed);
+  await reject('update_schedule', { id });
+  await reject('update_schedule', { id, executeAt: '2020-01-01T00:00:00Z' });
+  await reject('update_schedule', { id, applianceId: 'tv' });
+  await reject('update_schedule', { id, cronExpression: '0 8 * * *' });
+  await reject('set_schedule_enabled', { id, enabled: 'false' });
+  assert.deepEqual(await call('get_schedule', { id }), renamed);
   const missingTime = await client.callTool({ name: 'update_schedule', arguments: { id, scheduleType: 'recurring' } });
   assert.equal(missingTime.isError, true);
   assert.equal((await call('toggle_schedule', { id })).isEnabled, true);
@@ -105,6 +137,24 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
   assert.equal(updated.name, '朝の照明');
   assert.equal(updated.executeAt, null);
   assert.equal((await call('update_schedule', { id, name: null })).name, null);
+
+  const { Schedule } = require('../dist/entities/Schedule');
+  const repository = AppDataSource.getRepository(Schedule);
+  // REST API 経由で不正な値が保存された場合も、再開時に拒否する。
+  await repository.update(id, { cronExpression: 'invalid' });
+  await reject('set_schedule_enabled', { id, enabled: true });
+  assert.equal((await call('get_schedule', { id })).isEnabled, false);
+  await repository.update(id, { cronExpression: recurring.cronExpression, action: { type: 'LIGHT', button: 'unknown' } });
+  await reject('toggle_schedule', { id });
+  assert.equal((await call('get_schedule', { id })).isEnabled, false);
+  await repository.update(id, {
+    applianceId: 'ac',
+    action: { type: 'AC', operation_mode: 'cool', temperature: '25', air_direction: '' },
+  });
+  const resumed = await call('set_schedule_enabled', { id, enabled: true });
+  assert.deepEqual(resumed.action, { type: 'AC', operation_mode: 'cool', temperature: '25' });
+  await call('set_schedule_enabled', { id, enabled: false });
+  await call('update_schedule', { id, ...lamp });
 
   const { ExecutionLog } = require('../dist/entities/ExecutionLog');
   const entry = { applianceName: '照明', applianceType: 'LIGHT' };
@@ -123,6 +173,12 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
   assert.deepEqual(await rest.json(), filtered);
   assert.equal(updated.isEnabled, false);
   assert.equal((await call('set_schedule_enabled', { id, enabled: true })).isEnabled, true);
+  await reject('list_devices', { id: 'unknown' });
+  await reject('list_schedules', { enabled: true });
+  await reject('list_execution_logs', { limit: 0 });
+  await reject('list_execution_logs', { offset: -1 });
+  await reject('get_schedule', { id: 1.5 });
+  await reject('delete_schedule', { id: 0 });
   assert.deepEqual(await call('delete_schedule', { id }), { deleted: id });
   assert.deepEqual(await call('list_schedules'), []);
   assert.equal(execute.mock.callCount(), commands.length);

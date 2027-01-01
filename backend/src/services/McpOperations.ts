@@ -94,10 +94,46 @@ export async function findSchedule(id: number) {
   return schedule;
 }
 
-async function saveSchedule(schedule: Schedule) {
-  if (schedule.isEnabled && schedule.scheduleType === 'once' &&
-      (!schedule.executeAt || schedule.executeAt.getTime() <= Date.now())) {
-    throw new OperationError('未来の実行日時を指定してください');
+function validateTiming(schedule: Schedule, requireFuture: boolean) {
+  const { scheduleType, executeAt, cronExpression } = schedule;
+  if (scheduleType === 'once') {
+    if (!executeAt || !Number.isFinite(executeAt.getTime()) || cronExpression != null) {
+      throw new OperationError('単発実行には executeAt のみ指定してください');
+    }
+    if (requireFuture && executeAt.getTime() <= Date.now()) {
+      throw new OperationError('未来の実行日時を指定してください');
+    }
+  } else if (scheduleType !== 'recurring' || executeAt != null || !cronExpression ||
+      cronExpression.split(/\s+/).length !== 5 || !cron.validate(cronExpression)) {
+    throw new OperationError('繰り返し実行には有効な5フィールドの cronExpression のみ指定してください');
+  }
+}
+
+async function validateScheduleAction(schedule: Schedule) {
+  // Web 画面で保存したエアコンの未指定項目は空文字になる場合がある。
+  const action = schedule.action?.type === 'AC'
+    ? Object.fromEntries(Object.entries(schedule.action).filter(([, setting]) => setting !== ''))
+    : schedule.action;
+  const command = commandSchema.safeParse({ applianceId: schedule.applianceId, action });
+  if (!command.success) throw new OperationError('予約の家電 ID または操作内容が不正です');
+  const appliance = await resolveAppliance(command.data);
+  schedule.applianceId = appliance.id;
+  schedule.applianceName = appliance.nickname;
+  schedule.applianceType = appliance.type;
+  schedule.action = command.data.action;
+}
+
+async function saveSchedule(schedule: Schedule, validateAction: boolean, requireFuture = false) {
+  // 不正な予約でも停止できるようにする。
+  if (schedule.isEnabled || requireFuture || validateAction) {
+    validateTiming(schedule, schedule.isEnabled || requireFuture);
+  }
+  if (validateAction) {
+    await validateScheduleAction(schedule);
+    // 家電情報の取得中に実行日時を過ぎた場合も登録しない。
+    if (schedule.scheduleType === 'once' && (schedule.isEnabled || requireFuture)) {
+      validateTiming(schedule, true);
+    }
   }
   const saved = await schedules.save(schedule);
   schedulerService.addSchedule(saved);
@@ -113,37 +149,28 @@ export async function writeSchedule(input: z.infer<typeof scheduleSchema> | z.in
   const updating = 'id' in input;
   if (updating && Object.keys(input).length === 1) throw new OperationError('変更項目を指定してください');
   const schedule = updating ? await findSchedule(input.id) : new Schedule();
-  const scheduleType = input.scheduleType ?? schedule.scheduleType;
-  const once = scheduleType === 'once';
-  const executeAt = input.executeAt ? new Date(input.executeAt) : once ? schedule.executeAt : null;
-  const cronExpression = input.cronExpression ?? (once ? null : schedule.cronExpression);
-  if (once) {
-    if (!executeAt || cronExpression) throw new OperationError('単発実行には executeAt のみ指定してください');
-  } else if (executeAt || !cronExpression ||
-      cronExpression.split(/\s+/).length !== 5 || !cron.validate(cronExpression)) {
-    throw new OperationError('繰り返し実行には有効な5フィールドの cronExpression のみ指定してください');
+  if (input.scheduleType !== undefined && input.scheduleType !== schedule.scheduleType) {
+    schedule.scheduleType = input.scheduleType;
+    schedule.executeAt = null;
+    schedule.cronExpression = null;
   }
-
-  if (!updating || input.applianceId !== undefined || input.action !== undefined) {
-    const action = input.action ?? schedule.action;
-    const appliance = await resolveAppliance({ applianceId: input.applianceId ?? schedule.applianceId, action });
-    schedule.applianceId = appliance.id;
-    schedule.applianceName = appliance.nickname;
-    schedule.applianceType = appliance.type;
-    schedule.action = action;
-  }
-  if (!updating || input.name !== undefined) schedule.name = input.name ?? null;
-  schedule.scheduleType = scheduleType;
-  schedule.executeAt = executeAt;
-  schedule.cronExpression = cronExpression;
+  if (input.executeAt !== undefined) schedule.executeAt = new Date(input.executeAt);
+  if (input.cronExpression !== undefined) schedule.cronExpression = input.cronExpression;
   if (!updating) schedule.isEnabled = true;
-  return saveSchedule(schedule);
+
+
+  if (input.applianceId !== undefined) schedule.applianceId = input.applianceId;
+  if (input.action !== undefined) schedule.action = input.action;
+  if (!updating || input.name !== undefined) schedule.name = input.name ?? null;
+  const changedAction = input.applianceId !== undefined || input.action !== undefined;
+  const changedTiming = input.scheduleType !== undefined || input.executeAt !== undefined || input.cronExpression !== undefined;
+  return saveSchedule(schedule, changedAction || (schedule.isEnabled && changedTiming), changedTiming);
 }
 
 export async function setScheduleEnabled(id: number, enabled?: boolean) {
   const schedule = await findSchedule(id);
   schedule.isEnabled = enabled ?? !schedule.isEnabled;
-  return saveSchedule(schedule);
+  return saveSchedule(schedule, schedule.isEnabled);
 }
 
 export async function deleteSchedule(id: number) {

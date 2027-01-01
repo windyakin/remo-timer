@@ -33,6 +33,7 @@ function createServer(canWrite: boolean) {
   const readOnly = { readOnlyHint: true };
 
   server.registerTool('list_schedules', {
+    inputSchema: z.strictObject({}),
     description: '有効・無効を含む全予約を作成日時の降順で返します。名前や対象家電から予約を探し、変更や履歴の照会には該当する id を使います。',
     annotations: readOnly,
   }, () => runOperation(() => AppDataSource.getRepository(Schedule).find({ order: { createdAt: 'DESC' } })));
@@ -54,6 +55,7 @@ function createServer(canWrite: boolean) {
   }, input => runOperation(() => listExecutionLogs(input)));
 
   server.registerTool('list_devices', {
+    inputSchema: z.strictObject({}),
     description: 'Remo 本体ごとの最新のセンサー情報を返します。newest_events の te は温度、hu は湿度、il は照度、mo は人感です。各項目の val と created_at を確認してください。家電の操作用 ID は list_appliances で取得します。',
     annotations: readOnly,
   }, () => runOperation(() => natureApiService.getDevices()));
