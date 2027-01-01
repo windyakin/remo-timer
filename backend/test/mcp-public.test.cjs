@@ -25,6 +25,16 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
   await client.connect(new StreamableHTTPClientTransport(url));
   const { tools } = await client.listTools();
   assert.equal(tools.length, 11);
+  for (const tool of tools) {
+    assert.ok(tool.description, tool.name);
+    for (const [key, schema] of Object.entries(tool.inputSchema.properties ?? {})) {
+      assert.ok(schema.description, `${tool.name}.${key}`);
+    }
+  }
+  const create = tools.find(tool => tool.name === 'create_schedule');
+  assert.ok(create.inputSchema.properties.cronExpression.description.includes(
+    Intl.DateTimeFormat().resolvedOptions().timeZone
+  ));
   const { AppDataSource } = require('../dist/config/database');
   await AppDataSource.initialize();
   t.after(() => AppDataSource.destroy());

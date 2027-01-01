@@ -10,25 +10,32 @@ const value = z.string().trim().min(1);
 const action = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('AC'),
-    operation_mode: value.optional(),
-    temperature: value.optional(),
-    air_volume: value.optional(),
-    air_direction: value.optional(),
-    air_direction_h: value.optional(),
+    operation_mode: value.optional().describe('aircon.range.modes のキー。省略時は現在のモードで設定値を検証'),
+    temperature: value.optional().describe('指定モードの temp から選ぶ温度の文字列（例 "25"）'),
+    air_volume: value.optional().describe('指定モードの vol から選ぶ風量'),
+    air_direction: value.optional().describe('指定モードの dir から選ぶ上下風向'),
+    air_direction_h: value.optional().describe('指定モードの dirh から選ぶ左右風向'),
     button: value.optional().describe('停止は power-off、運転時は省略'),
   }),
-  z.strictObject({ type: z.literal('TV'), button: value }),
-  z.strictObject({ type: z.literal('LIGHT'), button: value }),
-  z.strictObject({ type: z.literal('IR'), signal_id: value }),
-]);
+  z.strictObject({ type: z.literal('TV'), button: value.describe('対象家電の buttons[].name をそのまま指定') }),
+  z.strictObject({ type: z.literal('LIGHT'), button: value.describe('対象家電の buttons[].name をそのまま指定') }),
+  z.strictObject({ type: z.literal('IR'), signal_id: value.describe('対象家電に登録された signals[].id') }),
+]).describe('操作の種類を type で指定。AC は設定を1つ以上、TV と LIGHT は button、IR は signal_id が必要');
 
-export const commandSchema = z.strictObject({ applianceId: value, action });
-export const scheduleId = z.strictObject({ id: z.int().positive() });
+export const commandSchema = z.strictObject({
+  applianceId: value.describe('list_appliances で取得した対象家電の id'),
+  action,
+});
+export const scheduleId = z.strictObject({
+  id: z.int().positive().describe('list_schedules または create_schedule が返す予約の id'),
+});
 export const scheduleSchema = commandSchema.extend({
-  name: value.max(255).optional(),
-  scheduleType: z.enum(['once', 'recurring']),
-  executeAt: z.iso.datetime({ offset: true }).optional().describe('once の場合のみ。時差付きの未来日時'),
-  cronExpression: value.max(100).optional().describe('recurring の場合のみ。サーバーのローカル時刻で5フィールド'),
+  name: value.max(255).optional().describe('予約を識別するための表示名'),
+  scheduleType: z.enum(['once', 'recurring']).describe('once は単発、recurring は繰り返し'),
+  executeAt: z.iso.datetime({ offset: true }).optional().describe('once 用の未来日時。UTC または時差付きの ISO 8601 形式（例 2030-01-01T08:00:00+09:00）'),
+  cronExpression: value.max(100).optional().describe(
+    `recurring 用の cron 式。サーバー時刻（${Intl.DateTimeFormat().resolvedOptions().timeZone}）で分 時 日 月 曜日の順。毎朝8時は 0 8 * * *`
+  ),
 });
 
 export class OperationError extends Error {}
