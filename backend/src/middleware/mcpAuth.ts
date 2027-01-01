@@ -5,6 +5,9 @@ import { AUTH_ENABLED } from './auth';
 export const MCP_ENABLED = process.env.MCP_ENABLED === 'true';
 export const metadataPath = '/.well-known/oauth-protected-resource/api/mcp';
 const scope = 'read:remo';
+// 401 応答の scope だけを要求するクライアントでも操作権限を得られるよう、両方を提示する
+// 実際に付与される権限は Auth0 の RBAC で制限される
+const supportedScopes = [scope, 'write:remo'];
 const resource = process.env.MCP_RESOURCE_URL;
 const issuerUrl = process.env.AUTH0_ISSUER_URL;
 
@@ -35,7 +38,7 @@ export const mcpMetadata: RequestHandler = (_req, res) => {
   res.json({
     resource: endpoint.href,
     authorization_servers: [issuer.href],
-    scopes_supported: [scope, 'write:remo'],
+    scopes_supported: supportedScopes,
     bearer_methods_supported: ['header'],
   });
 };
@@ -57,7 +60,7 @@ export const requireMcpAuth: RequestHandler = (req, res, next) => {
     return;
   }
 
-  const challenge = `Bearer resource_metadata="${endpoint.origin}${metadataPath}", scope="${scope}"`;
+  const challenge = `Bearer resource_metadata="${endpoint.origin}${metadataPath}", scope="${supportedScopes.join(' ')}"`;
   if (!/^Bearer /i.test(req.get('Authorization') ?? '')) {
     res.set('WWW-Authenticate', challenge).sendStatus(401);
     return;
