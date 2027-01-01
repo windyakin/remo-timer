@@ -66,6 +66,13 @@ export class SchedulerService {
       return;
     }
 
+    // Node.js のタイマー上限を超えると即時実行されるため、長い待機は分割する。
+    const maxDelay = 2 ** 31 - 1;
+    if (delay > maxDelay) {
+      this.oneTimeTimeouts.set(schedule.id, setTimeout(() => this.addSchedule(schedule), maxDelay));
+      return;
+    }
+
     const timeout = setTimeout(async () => {
       await this.executeSchedule(schedule);
       await this.deleteOneTimeSchedule(schedule.id);

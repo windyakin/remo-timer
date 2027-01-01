@@ -34,7 +34,7 @@ export const mcpMetadata: RequestHandler = (_req, res) => {
   res.json({
     resource: endpoint.href,
     authorization_servers: [issuer.href],
-    scopes_supported: [scope],
+    scopes_supported: [scope, 'write:remo'],
     bearer_methods_supported: ['header'],
   });
 };
@@ -47,6 +47,7 @@ export const requireMcpAuth: RequestHandler = (req, res, next) => {
   }
 
   if (!AUTH_ENABLED) {
+    res.locals.canWrite = true;
     next();
     return;
   }
@@ -70,6 +71,7 @@ export const requireMcpAuth: RequestHandler = (req, res, next) => {
       res.set('WWW-Authenticate', challenge + ', error="insufficient_scope"').sendStatus(403);
       return;
     }
+    res.locals.canWrite = granted.split(' ').includes('write:remo');
     next();
   });
 };

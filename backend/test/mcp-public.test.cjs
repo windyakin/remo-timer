@@ -23,5 +23,96 @@ test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) 
   t.after(() => client.close());
   await client.connect(new StreamableHTTPClientTransport(url));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['list_appliances', 'list_schedules']);
+  assert.equal(tools.length, 11);
+  const { AppDataSource } = require('../dist/config/database');
+  await AppDataSource.initialize();
+  t.after(() => AppDataSource.destroy());
+  await AppDataSource.runMigrations();
+  const { natureApiService } = require('../dist/services/NatureApiService');
+  const { schedulerService } = require('../dist/services/SchedulerService');
+  const execute = t.mock.method(natureApiService, 'executeAction', async () => {});
+  const load = t.mock.method(natureApiService, 'getAppliances', async () => [
+    { id: 'lamp', nickname: '照明', type: 'LIGHT', light: { state: { power: 'on' }, buttons: [{ name: 'on' }] } },
+    { id: 'tv', nickname: 'TV', type: 'TV', tv: { state: { input: 'HDMI' }, buttons: [{ name: 'power' }] } },
+    { id: 'ir', nickname: 'IR', type: 'IR', signals: [{ id: 'signal' }] },
+    { id: 'ac', nickname: 'AC', type: 'AC', aircon: { range: { modes: { cool: { temp: ['25'] } } } } },
+  ]);
+  async function call(name, args = {}) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+
+  assert.equal((await call('list_appliances'))[0].buttons[0].name, 'on');
+  const devices = [{ id: 'remo', newest_events: { te: { val: 23, created_at: '2026-01-01T00:00:00Z' } } }];
+  t.mock.method(natureApiService, 'getDevices', async () => devices);
+  assert.deepEqual(await call('list_devices'), devices);
+  const cached = await call('list_appliances');
+  assert.equal(cached[0].state.power, 'on');
+  assert.equal(cached[1].state.input, 'HDMI');
+  assert.equal(load.mock.callCount(), 1);
+  await call('list_appliances', { refresh: true });
+  assert.equal(load.mock.callCount(), 2);
+  const lamp = { applianceId: 'lamp', action: { type: 'LIGHT', button: 'on' } };
+  for (const args of [
+    { ...lamp, applianceId: 'unknown' },
+    { ...lamp, action: { type: 'LIGHT', button: 'invalid' } },
+    { ...lamp, action: { type: 'IR', signal_id: 'signal' } },
+    { ...lamp, action: { type: 'TV', button: 'power' } },
+    { applianceId: 'ac', action: { type: 'AC', operation_mode: 'cool', temperature: '99' } },
+  ]) {
+    assert.equal((await client.callTool({ name: 'control_appliance', arguments: args })).isError, true);
+  }
+  assert.equal(execute.mock.callCount(), 0);
+  const commands = [
+    lamp,
+    { applianceId: 'tv', action: { type: 'TV', button: 'power' } },
+    { applianceId: 'ir', action: { type: 'IR', signal_id: 'signal' } },
+    { applianceId: 'ac', action: { type: 'AC', operation_mode: 'cool', temperature: '25' } },
+  ];
+  for (const command of commands) await call('control_appliance', command);
+  assert.deepEqual(execute.mock.calls.map(c => c.arguments), commands.map(c => [c.applianceId, c.action]));
+  assert.equal(load.mock.callCount(), commands.length + 1);
+
+  const oneTime = { ...lamp, scheduleType: 'once', executeAt: new Date(Date.now() + 30 * 86400000).toISOString() };
+  const invalid = await client.callTool({ name: 'create_schedule', arguments: { ...oneTime, executeAt: '2020-01-01T00:00:00Z' } });
+  assert.equal(invalid.isError, true);
+  const { id } = await call('create_schedule', oneTime);
+  t.after(() => schedulerService.removeSchedule(id));
+  assert.equal((await call('list_schedules'))[0].applianceName, '照明');
+  assert.equal((await call('set_schedule_enabled', { id, enabled: false })).isEnabled, false);
+  const renamed = await call('update_schedule', { id, name: '朝の照明' });
+  assert.deepEqual(renamed.action, lamp.action);
+  assert.equal(renamed.executeAt, oneTime.executeAt);
+  assert.equal(renamed.isEnabled, false);
+  assert.deepEqual(await call('get_schedule', { id }), renamed);
+  const missingTime = await client.callTool({ name: 'update_schedule', arguments: { id, scheduleType: 'recurring' } });
+  assert.equal(missingTime.isError, true);
+  assert.equal((await call('toggle_schedule', { id })).isEnabled, true);
+  assert.equal((await call('toggle_schedule', { id })).isEnabled, false);
+  const updated = await call('update_schedule', { id, scheduleType: 'recurring', cronExpression: '0 8 * * *' });
+  assert.equal(updated.name, '朝の照明');
+  assert.equal(updated.executeAt, null);
+  assert.equal((await call('update_schedule', { id, name: null })).name, null);
+
+  const { ExecutionLog } = require('../dist/entities/ExecutionLog');
+  const entry = { applianceName: '照明', applianceType: 'LIGHT' };
+  await AppDataSource.getRepository(ExecutionLog).insert([
+    { ...entry, scheduleId: id, status: 'success' },
+    { ...entry, scheduleId: null, status: 'failed' },
+  ]);
+  const page = await call('list_execution_logs', { limit: 1, offset: 1 });
+  assert.equal(page.total, 2);
+  assert.equal(page.logs.length, 1);
+  assert.equal(page.logs[0].schedule.id, id);
+  const filtered = await call('list_execution_logs', { scheduleId: id });
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.logs[0].status, 'success');
+  const rest = await fetch(new URL('/api/logs/schedule/' + id, url));
+  assert.deepEqual(await rest.json(), filtered);
+  assert.equal(updated.isEnabled, false);
+  assert.equal((await call('set_schedule_enabled', { id, enabled: true })).isEnabled, true);
+  assert.deepEqual(await call('delete_schedule', { id }), { deleted: id });
+  assert.deepEqual(await call('list_schedules'), []);
+  assert.equal(execute.mock.callCount(), commands.length);
 });

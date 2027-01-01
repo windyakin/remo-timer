@@ -42,7 +42,7 @@ test('MCP requires Auth0 OAuth when AUTH_ENABLED=true', async (t) => {
   const metadata = await (await fetch(new URL(metadataPath, url))).json();
   assert.equal(metadata.resource, aud);
   assert.deepEqual(metadata.authorization_servers, [iss]);
-  assert.deepEqual(metadata.scopes_supported, ['read:remo']);
+  assert.deepEqual(metadata.scopes_supported, ['read:remo', 'write:remo']);
   const unauthorized = await fetch(url, { method: 'POST' });
   assert.equal(unauthorized.status, 401);
   assert.ok(unauthorized.headers.get('www-authenticate').includes(`resource_metadata="https://timer.example${metadataPath}"`));
@@ -58,7 +58,19 @@ test('MCP requires Auth0 OAuth when AUTH_ENABLED=true', async (t) => {
   t.after(() => client.close());
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['list_appliances', 'list_schedules']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['get_schedule', 'list_appliances', 'list_devices', 'list_execution_logs', 'list_schedules']);
   const result = await client.callTool({ name: 'list_schedules', arguments: {} });
   assert.equal(result.content[0].text, '[]');
+
+  const denied = await client.callTool({ name: 'delete_schedule', arguments: { id: 1 } });
+  assert.equal(denied.isError, true);
+
+  const writer = new Client({ name: 'writer', version: '1' });
+  t.after(() => writer.close());
+  await writer.connect(new StreamableHTTPClientTransport(url, {
+    requestInit: { headers: authorization({ scope: 'read:remo write:remo' }) },
+  }));
+  assert.ok((await writer.listTools()).tools.some(tool => tool.name === 'control_appliance'));
+  const invalid = await writer.callTool({ name: 'delete_schedule', arguments: { id: 1 } });
+  assert.match(invalid.content[0].text, /スケジュールが見つかりません/);
 });

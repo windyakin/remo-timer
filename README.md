@@ -150,7 +150,7 @@ docker-compose down
 
 MCP は Streamable HTTP（ステートレス、JSON 応答）に対応しています。認証の有無は Web 画面・REST API と共通の `AUTH_ENABLED` で切り替えます。
 
-**`AUTH_ENABLED=false`（既定値）では、接続できる誰もが家電とスケジュールを参照できます。** 信頼できるネットワーク内でのみ使用してください。ローカルでは OAuth の設定を省略し、MCP クライアントから `http://localhost:3000/api/mcp` に接続できます。
+**`AUTH_ENABLED=false`（既定値）では、接続できる誰もが家電の操作や予約の変更・削除を行えます。** 信頼できるネットワーク内でのみ使用してください。ローカルでは OAuth の設定を省略し、MCP クライアントから `http://localhost:3000/api/mcp` に接続できます。
 
 `AUTH_ENABLED=true` では Web 画面用の Auth0 設定に加えて、以下の MCP 用 OAuth 設定が必要です。
 
@@ -159,8 +159,8 @@ MCP は Streamable HTTP（ステートレス、JSON 応答）に対応してい�
 1. Auth0 で API を作成し、次の値を設定します。
    - Identifier は公開 URL と完全一致する値（例 `https://timer.example.com/api/mcp`）
    - 署名アルゴリズムは RS256
-   - Permission は `read:remo`
-2. API の RBAC を有効にし、利用を許可するユーザーにだけ `read:remo` を付与します。全ユーザーが同じ家電・スケジュールを参照するため、付与先を限定してください。
+   - Permission は `read:remo`（参照）と `write:remo`（操作）
+2. API の RBAC を有効にし、利用を許可するユーザーにだけ `read:remo` を付与します。家電操作や予約管理を許可するユーザーには追加で `write:remo` を付与します。全ユーザーが同じ家電と予約を共有します。
 3. テナントの Advanced Settings で [Resource Parameter Compatibility Profile](https://support.auth0.com/center/s/article/mcp-audience-error-with-auth0) を有効にします。
 4. MCP クライアント用のアプリを登録し、クライアント指定のコールバック URL と Authorization Code + PKCE を設定します。事前登録した Client ID を指定できるクライアントを利用してください。Web 画面用の Client Secret は共有しないでください。
 
@@ -178,10 +178,50 @@ MCP クライアントに `MCP_RESOURCE_URL` と Client ID を登録し、OAuth 
 
 外部プロキシを使う場合は `/api/mcp` と公開メタデータ `/.well-known/oauth-protected-resource/api/mcp` を HTTPS で転送してください。
 
-### 読み取り専用ツール
+### MCP ツール
+
+OAuth の初回接続では `read:remo` を要求します。操作ツールを使うには、クライアントで `read:remo write:remo` の両方を要求して再認可してください。取得したアクセストークンに `write:remo` が含まれない場合、操作ツールは一覧に表示されず、直接呼び出しても実行されません。
+
+#### 参照
 
 - `list_schedules` — 登録済みスケジュールの一覧（作成日時の降順）
-- `list_appliances` — 家電の ID、名前、種類、設定の一覧
+- `get_schedule` — `id` で指定した予約の詳細
+- `list_execution_logs` — 実行履歴の一覧（実行日時の降順）
+  - `scheduleId` — 予約 ID による絞り込み
+  - `limit` — 取得件数（既定は全体で100件、予約指定時は50件）
+  - `offset` — 先頭から読み飛ばす件数（既定は0件）
+- `list_devices` — Remo 本体の情報と最新のセンサー値
+  - `newest_events` — 温度（`te`）、湿度（`hu`）、照度（`il`）、人感（`mo`）の値と取得日時
+- `list_appliances` — 家電の ID、名前、種類、設定、対応ボタン、赤外線信号の一覧
+  - `state` — テレビの入力や照明の電源・明るさなど、Nature API が返す状態
+  - `refresh: true` — キャッシュを使わずに Nature API から再取得
+
+#### 操作
+
+- `control_appliance` — エアコン、テレビ、照明、登録済み赤外線信号の即時操作
+- `create_schedule` — 有効な単発・繰り返し予約の作成
+- `update_schedule` — `id` で指定した予約の部分更新（省略した項目は維持）
+  - `name: null` — 名前の削除
+  - `action` — 操作内容の全置換
+- `set_schedule_enabled` — `id` と `enabled` による予約の有効化・無効化
+- `toggle_schedule` — `id` で指定した予約の有効・無効の反転
+- `delete_schedule` — `id` で指定した予約の削除
+
+たとえば、照明を点灯する場合は `list_appliances` から対象の `id` と `buttons[].name` を確認し、`control_appliance` に次のような引数を渡します。
+
+```json
+{
+  "applianceId": "lamp-id",
+  "action": { "type": "LIGHT", "button": "on" }
+}
+```
+
+テレビは `TV` とボタン名、赤外線信号は `IR` と `signal_id` を指定します。エアコンは `AC` と `aircon.range.modes` に対応する `operation_mode`、`temperature` などを指定します。停止には `button` に `power-off` を指定します。
+
+予約を作成するときは、上記の家電操作に以下のどちらかを追加します。予約の種類を変更するときも、新しい種類に対応する実行日時か cron 式を指定します。
+
+- 単発予約 — `scheduleType: "once"` と時差付きの未来日時 `executeAt`（例 `2030-01-01T08:00:00+09:00`）
+- 繰り返し予約 — `scheduleType: "recurring"` とサーバーのローカル時刻に基づく5フィールドの `cronExpression`（例 `0 8 * * *`）
 
 ## プロジェクト構造
 
