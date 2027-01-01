@@ -1,4 +1,4 @@
-FROM node:22 AS builder
+FROM node:26 AS builder
 
 WORKDIR /app
 
@@ -10,14 +10,14 @@ RUN npm ci -w backend
 COPY backend ./backend
 RUN npm run build -w backend
 
-FROM node:22
+FROM node:26
 
 WORKDIR /app
 
 COPY package*.json ./
 COPY backend/package.json ./backend/
 COPY frontend/package.json ./frontend/
-RUN npm ci -w backend --only=production
+RUN npm ci -w backend --omit=dev
 
 COPY --from=builder /app/backend/dist ./backend/dist
 

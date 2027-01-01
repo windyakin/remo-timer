@@ -1,7 +1,7 @@
 import { createApp } from 'vue';
 import PrimeVue from 'primevue/config';
-import { definePreset, palette } from '@primevue/themes';
-import Aura from '@primevue/themes/aura';
+import { definePreset, palette } from '@primeuix/themes';
+import Aura from '@primeuix/themes/aura';
 import ToastService from 'primevue/toastservice';
 import ConfirmationService from 'primevue/confirmationservice';
 

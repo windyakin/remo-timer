@@ -55,7 +55,7 @@ BFF（Backend For Frontend）パターンを採用しています。
 
 ### 必要要件
 
-- Node.js 22+
+- Node.js 26+
 - npm
 - Docker / Docker Compose（コンテナ実行時）
 
