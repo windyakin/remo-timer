@@ -47,6 +47,7 @@ test('MCP requires Auth0 OAuth when AUTH_ENABLED=true', async (t) => {
   const unauthorized = await fetch(url, { method: 'POST' });
   assert.equal(unauthorized.status, 401);
   assert.ok(unauthorized.headers.get('www-authenticate').includes(`resource_metadata="https://timer.example${metadataPath}"`));
+  assert.ok(unauthorized.headers.get('www-authenticate').includes('scope="read:remo write:remo"'));
   for (const claims of [{ iss: 'https://other.example/' }, { aud: 'other' }, { exp: 1 }]) {
     assert.equal((await fetch(url, { headers: authorization(claims) })).status, 401);
   }

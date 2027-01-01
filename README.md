@@ -165,7 +165,10 @@ MCP は Streamable HTTP（ステートレス、JSON 応答）に対応してい�
    - Permission は `read:remo`（参照）と `write:remo`（操作）
 2. API の RBAC を有効にし、利用を許可するユーザーにだけ `read:remo` を付与します。家電操作や予約管理を許可するユーザーには追加で `write:remo` を付与します。全ユーザーが同じ家電と予約を共有します。
 3. テナントの Advanced Settings で [Resource Parameter Compatibility Profile](https://support.auth0.com/center/s/article/mcp-audience-error-with-auth0) を有効にします。
-4. MCP クライアント用のアプリを登録し、クライアント指定のコールバック URL と Authorization Code + PKCE を設定します。事前登録した Client ID を指定できるクライアントを利用してください。Web 画面用の Client Secret は共有しないでください。
+4. MCP クライアント用のアプリを登録し、クライアント指定のコールバック URL と Authorization Code + PKCE を設定します。事前登録した Client ID を指定できるクライアントを利用してください。
+   - Claude のコールバック URL は `https://claude.ai/api/mcp/auth_callback`
+   - ChatGPT のコールバック URL は登録画面に表示される値
+5. Web 画面用のアプリを流用する場合は、既存のコールバック URL を残したまま上記を追加し、Grant Types から `client_credentials` を外します。Client Secret を接続先のサービスに預けることになり、サービスごとの無効化もできないため、分離が必要な場合は専用のアプリを登録してください。
 
 ### サーバーとクライアントの設定
 
@@ -184,7 +187,7 @@ MCP クライアントに `MCP_RESOURCE_URL` と Client ID を登録し、OAuth 
 
 ### MCP ツール
 
-OAuth の初回接続では `read:remo` を要求します。操作ツールを使うには、クライアントで `read:remo write:remo` の両方を要求して再認可してください。取得したアクセストークンに `write:remo` が含まれない場合、操作ツールは一覧に表示されず、直接呼び出しても実行されません。
+OAuth の初回接続では `read:remo write:remo` の両方を要求し、Auth0 の RBAC でユーザーに付与された権限だけがアクセストークンに含まれます。取得したアクセストークンに `write:remo` が含まれない場合、操作ツールは一覧に表示されず、直接呼び出しても実行されません。
 
 #### 参照
 
