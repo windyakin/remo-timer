@@ -5,6 +5,7 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
 test('MCP works without OAuth configuration when AUTH_ENABLED=false', async (t) => {
+  process.env.MCP_ENABLED = 'true';
   process.env.AUTH_ENABLED = 'false';
   process.env.SQLITE_PATH = ':memory:';
   process.env.AUTH0_ISSUER_URL = '';

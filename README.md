@@ -108,7 +108,8 @@ docker-compose down
 | `NODE_ENV` | 実行環境 | `development` |
 | `DB_LOGGING` | DB クエリログの有効化 | `false` |
 | `TRUST_PROXY` | プロキシ信頼設定（リバースプロキシ経由時に設定） | `false` |
-| `MCP_RESOURCE_URL` | MCP の公開 URL 兼 Auth0 API Identifier | 未設定（認証有効時は必須） |
+| `MCP_ENABLED` | MCP エンドポイントの有効化 | `false` |
+| `MCP_RESOURCE_URL` | MCP の公開 URL 兼 Auth0 API Identifier | 未設定（MCP と認証の両方が有効な場合に必須） |
 | `AUTH_ENABLED` | Web・REST API・MCP の認証の有効化 | `false` |
 | `BASE_URL` | アプリケーションの外部 URL | `http://localhost:5173` |
 | `AUTH0_ISSUER_URL` | Auth0 発行者 URL（例: `https://xxx.auth0.com`） | - |
@@ -148,9 +149,11 @@ docker-compose down
 
 ## MCP 接続
 
+MCP は既定で無効です。利用するにはバックエンドの環境変数に `MCP_ENABLED=true` を設定して再起動してください。未設定時と `false` の場合、MCP と OAuth メタデータのエンドポイントは 404 を返します。
+
 MCP は Streamable HTTP（ステートレス、JSON 応答）に対応しています。認証の有無は Web 画面・REST API と共通の `AUTH_ENABLED` で切り替えます。
 
-**`AUTH_ENABLED=false`（既定値）では、接続できる誰もが家電の操作や予約の変更・削除を行えます。** 信頼できるネットワーク内でのみ使用してください。ローカルでは OAuth の設定を省略し、MCP クライアントから `http://localhost:3000/api/mcp` に接続できます。
+**MCP を有効にして `AUTH_ENABLED=false`（既定値）のままにすると、接続できる誰もが家電の操作や予約の変更・削除を行えます。** 信頼できるネットワーク内でのみ使用してください。ローカルでは OAuth の設定を省略し、MCP クライアントから `http://localhost:3000/api/mcp` に接続できます。
 
 `AUTH_ENABLED=true` では Web 画面用の Auth0 設定に加えて、以下の MCP 用 OAuth 設定が必要です。
 
@@ -169,6 +172,7 @@ MCP は Streamable HTTP（ステートレス、JSON 応答）に対応してい�
 バックエンドの `.env`（Docker Compose ではルートの `.env`）に以下を設定し、再起動します。Docker Compose では `docker compose up -d --build` で反映します。
 
 ```dotenv
+MCP_ENABLED=true
 AUTH_ENABLED=true
 AUTH0_ISSUER_URL=https://your-tenant.auth0.com/
 MCP_RESOURCE_URL=https://timer.example.com/api/mcp

@@ -6,16 +6,23 @@ import schedulesRouter from './routes/schedules';
 import logsRouter from './routes/logs';
 import authRouter from './routes/auth';
 import { authMiddleware, checkAuth, handleAuthError, AUTH_ENABLED } from './middleware/auth';
-import { metadataPath, mcpMetadata, requireMcpAuth } from './middleware/mcpAuth';
+import { MCP_ENABLED, metadataPath, mcpMetadata, requireMcpAuth } from './middleware/mcpAuth';
 import mcpRouter from './routes/mcp';
 
 const app = express();
 
 app.use(morgan('combined'));
-if (AUTH_ENABLED) {
-  app.get(metadataPath, cors(), mcpMetadata);
+if (MCP_ENABLED) {
+  if (AUTH_ENABLED) {
+    app.get(metadataPath, cors(), mcpMetadata);
+  }
+  app.use('/api/mcp', requireMcpAuth, mcpRouter);
+} else {
+  // 後続の /api 用認証によるログインへのリダイレクトを防ぐ。
+  app.use(['/api/mcp', metadataPath], (_req, res) => {
+    res.sendStatus(404);
+  });
 }
-app.use('/api/mcp', requireMcpAuth, mcpRouter);
 app.use(cors());
 app.use(express.json());
 

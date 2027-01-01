@@ -5,6 +5,7 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
 test('MCP requires Auth0 OAuth when AUTH_ENABLED=true', async (t) => {
+  process.env.MCP_ENABLED = 'true';
   process.env.AUTH_ENABLED = 'true';
   process.env.AUTH0_CLIENT_ID = 'test-client';
   process.env.AUTH0_CLIENT_SECRET = 'test-secret';

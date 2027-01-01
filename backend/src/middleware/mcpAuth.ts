@@ -2,6 +2,7 @@ import { RequestHandler } from 'express';
 import { auth } from 'express-oauth2-jwt-bearer';
 import { AUTH_ENABLED } from './auth';
 
+export const MCP_ENABLED = process.env.MCP_ENABLED === 'true';
 export const metadataPath = '/.well-known/oauth-protected-resource/api/mcp';
 const scope = 'read:remo';
 const resource = process.env.MCP_RESOURCE_URL;
@@ -17,7 +18,7 @@ function parseUrl(value: string, path: string) {
   return url;
 }
 
-const issuer = AUTH_ENABLED && issuerUrl && resource ? parseUrl(issuerUrl, '/') : undefined;
+const issuer = MCP_ENABLED && AUTH_ENABLED && issuerUrl && resource ? parseUrl(issuerUrl, '/') : undefined;
 const endpoint = issuer && resource ? parseUrl(resource, '/api/mcp') : undefined;
 const verify = issuer && endpoint && auth({
   issuer: issuer.href,
